@@ -470,7 +470,7 @@
         await notifyChatGPTHandoff([
           { role: "system", content: "Detect the language Them is using. Write You's reply in that SAME language. Output ONLY the reply text." },
           { role: "user", content: `Conversation:\n${lines}\n\nWrite You's reply in the same language as Them:` },
-        ], "Mindscribe Translate & Reply");
+        ], "Mindscribe Translate & Reply", { targetEl: el, followUp: true });
       } catch (_) { showToast("Could not open ChatGPT"); }
       s.textContent = orig; s.style.pointerEvents = "";
       return;
@@ -782,6 +782,8 @@
     chrome.runtime.sendMessage(msg, cb);
   }
 
+  const chatGPTPendingTargets = new Map();
+
   function handoffToChatGPT(messages, label) {
     return new Promise((resolve, reject) => {
       runtimeSendMessage({ type: "chatgpt-handoff", payload: { messages, label } }, (resp) => {
@@ -792,10 +794,42 @@
     });
   }
 
-  async function notifyChatGPTHandoff(messages, label = "Mindscribe") {
-    await handoffToChatGPT(messages, label);
-    showToast("Prompt inserted in ChatGPT — review and send there");
+  async function notifyChatGPTHandoff(messages, label = "Mindscribe", options = {}) {
+    const resp = await handoffToChatGPT(messages, label);
+    if (options.targetEl && resp?.handoffId) {
+      chatGPTPendingTargets.set(resp.handoffId, {
+        el: options.targetEl,
+        originalText: getText(options.targetEl),
+        followUp: Boolean(options.followUp),
+      });
+    }
+    showToast("Prompt inserted in ChatGPT - review, send, copy the answer, then confirm import");
+    return resp;
   }
+
+  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    if (message?.type !== "te-chatgpt-apply-result") return;
+    const pending = chatGPTPendingTargets.get(message.id);
+    const text = String(message.text || "").trim();
+    if (!pending?.el || !document.documentElement.contains(pending.el)) {
+      sendResponse({ ok: false, error: "The original Mindscribe field is no longer available" });
+      return;
+    }
+    if (!text) { sendResponse({ ok: false, error: "The confirmed ChatGPT response is empty" }); return; }
+    const current = getText(pending.el);
+    if (current !== pending.originalText) {
+      sendResponse({ ok: false, error: "The source field changed after the ChatGPT handoff; refusing to overwrite it" });
+      return;
+    }
+    undoStack.push({ el: pending.el, text: current });
+    if (undoStack.length > 5) undoStack.shift();
+    setText(pending.el, text);
+    if (pending.followUp) scheduleFollowUp(pending.el);
+    pending.el.focus?.();
+    chatGPTPendingTargets.delete(message.id);
+    showToast("Confirmed ChatGPT response applied");
+    sendResponse({ ok: true });
+  });
 
   // Translate raw error strings (including rate_limited:N) into user-friendly messages
   let _rateLimitUntil = 0;
@@ -1585,7 +1619,7 @@
         await notifyChatGPTHandoff([
           { role: "system", content: system },
           { role: "user", content: userContent },
-        ], "Mindscribe Smart Reply");
+        ], "Mindscribe Smart Reply", { targetEl: el, followUp: true });
         trackUsage("chatgpt-handoff-smartreply");
       } catch (_) {
         showToast("Could not open ChatGPT");
@@ -1683,7 +1717,7 @@
           { role: "system", content: getSystemMsg(type, text) },
           ...SHOTS[type],
           { role: "user", content: `<input>${text}</input>` },
-        ], `Mindscribe ${ACTION_LABELS[type] || type}`);
+        ], `Mindscribe ${ACTION_LABELS[type] || type}`, { targetEl: el });
         resetToolbarBtns();
         trackUsage(`chatgpt-handoff-${type}`);
         return;

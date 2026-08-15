@@ -58,6 +58,7 @@ async function openChatGPTHandoff(payload, sender) {
     prompt: formatChatGPTHandoff(payload?.messages || [], payload?.label || "Mindscribe"),
     createdAt: Date.now(),
     sourceTabId: sender.tab?.id ?? null,
+    state: "awaiting-prompt",
   };
   await chrome.storage.local.set({ te_chatgpt_pending_handoff: handoff });
 
@@ -79,12 +80,45 @@ async function openChatGPTHandoff(payload, sender) {
   return { ok: true, handoffId: id, reusedTab: false };
 }
 
+async function completeChatGPTHandoff(message, sender) {
+  const r = await new Promise(resolve => chrome.storage.local.get("te_chatgpt_pending_handoff", resolve));
+  const handoff = r.te_chatgpt_pending_handoff;
+  const text = String(message?.text || "").trim();
+  if (!handoff || handoff.id !== message?.id) return { ok: false, error: "This ChatGPT handoff is no longer pending" };
+  if (handoff.state !== "awaiting-manual-result") return { ok: false, error: "This handoff is not ready for result confirmation" };
+  if (!text) return { ok: false, error: "No copied ChatGPT response was provided" };
+  if (sender.tab?.url && !sender.tab.url.startsWith("https://chatgpt.com/")) return { ok: false, error: "Confirmation must come from the ChatGPT handoff tab" };
+  if (handoff.sourceTabId == null) return { ok: false, error: "The original Mindscribe tab is unavailable" };
+
+  let applied;
+  try {
+    applied = await chrome.tabs.sendMessage(handoff.sourceTabId, { type: "te-chatgpt-apply-result", id: handoff.id, text });
+  } catch (_) {
+    return { ok: false, error: "The original Mindscribe page was reloaded or closed; response was not applied" };
+  }
+  if (!applied?.ok) return { ok: false, error: applied?.error || "Mindscribe refused to overwrite the original field" };
+
+  await chrome.storage.local.remove("te_chatgpt_pending_handoff");
+  try {
+    const source = await chrome.tabs.get(handoff.sourceTabId);
+    await chrome.tabs.update(handoff.sourceTabId, { active: true });
+    if (source.windowId != null) await chrome.windows.update(source.windowId, { focused: true });
+  } catch (_) {}
+  return { ok: true };
+}
+
 // ── Non-streaming (manual actions) ───────────────────────────────────────────
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === "chatgpt-handoff") {
     openChatGPTHandoff(message.payload || {}, sender)
       .then(sendResponse)
       .catch(e => sendResponse({ ok: false, error: e?.message || "Could not open ChatGPT" }));
+    return true;
+  }
+  if (message.type === "chatgpt-confirm-result") {
+    completeChatGPTHandoff(message, sender)
+      .then(sendResponse)
+      .catch(e => sendResponse({ ok: false, error: e?.message || "Could not apply ChatGPT response" }));
     return true;
   }
   if (message.type !== "ollama") return;

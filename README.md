@@ -32,7 +32,7 @@ Suggests completions as you type based on context.
 
 ## ChatGPT Web assisted mode
 
-Choose **ChatGPT Web** under Backend to use your existing logged-in `chatgpt.com` session without an API key. Mindscribe prepares the same action/smart-reply prompt, opens or focuses ChatGPT, and inserts it into an empty ChatGPT composer. It deliberately **does not press Send and does not read or scrape the ChatGPT response**. Review/send the prompt in ChatGPT, then use ChatGPT's normal copy control and paste the result where you want it. Existing ChatGPT drafts are never overwritten. Auto-suggest stays disabled in this assisted backend so typing cannot create surprise handoffs.
+Choose **ChatGPT Web** under Backend to use your existing logged-in `chatgpt.com` session without an API key. Mindscribe prepares the same action/smart-reply prompt, opens or focuses ChatGPT, and inserts it into an empty ChatGPT composer. It deliberately **does not press Send and does not inspect or scrape assistant-message DOM**. Review and send the prompt yourself. When ChatGPT finishes, use ChatGPT's normal **Copy** action and then click **Apply copied response to Mindscribe** in the handoff panel. That explicit human confirmation reads only the clipboard text you chose to copy and writes it back to the original field. If that field changed meanwhile, Mindscribe refuses to overwrite it. Existing ChatGPT drafts are never overwritten. Auto-suggest stays disabled in this assisted backend so typing cannot create surprise handoffs.
 
 Groq and Ollama remain the fully automatic/streaming backends.
 

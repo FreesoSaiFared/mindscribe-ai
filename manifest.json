@@ -1,10 +1,11 @@
 {
   "manifest_version": 3,
   "name": "Mindscribe AI",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "AI-powered reply suggestions and text enhancement for any text field on the web.",
   "permissions": [
-    "storage"
+    "storage",
+    "clipboardRead"
   ],
   "host_permissions": [
     "https://*/*",
