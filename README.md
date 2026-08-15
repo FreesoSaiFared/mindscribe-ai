@@ -1,6 +1,6 @@
 # Mindscribe AI
 
-AI-powered Chrome extension for smart replies and text enhancement — works across Fiverr, LinkedIn, WhatsApp, Telegram, Discord, Slack, Messenger, Instagram DMs, and any text field on the web.
+AI-powered Chrome extension for smart replies and text enhancement — works across Fiverr, LinkedIn, WhatsApp, Telegram, Discord, Slack, Messenger, Instagram DMs, and any text field on the web. Backends: Groq, local Ollama, and an assisted ChatGPT Web handoff mode.
 
 ## Features
 
@@ -30,6 +30,12 @@ Select any text on any website and get instant AI-powered rewrites:
 ### Smart Autocomplete
 Suggests completions as you type based on context.
 
+## ChatGPT Web assisted mode
+
+Choose **ChatGPT Web** under Backend to use your existing logged-in `chatgpt.com` session without an API key. Mindscribe prepares the same action/smart-reply prompt, opens or focuses ChatGPT, and inserts it into an empty ChatGPT composer. It deliberately **does not press Send and does not read or scrape the ChatGPT response**. Review/send the prompt in ChatGPT, then use ChatGPT's normal copy control and paste the result where you want it. Existing ChatGPT drafts are never overwritten. Auto-suggest stays disabled in this assisted backend so typing cannot create surprise handoffs.
+
+Groq and Ollama remain the fully automatic/streaming backends.
+
 ## Setup
 
 1. Clone this repo
@@ -42,7 +48,8 @@ Suggests completions as you type based on context.
 Open the extension popup to set:
 - Groq API key (up to 3 keys, auto-rotated on rate limit)
 - Reply tone: Auto / Professional / Friendly / Casual
-- Model: Llama 3.3 70B (default), Llama 3.1 8B, Mixtral, Gemma
+- Backend: Groq / Ollama / ChatGPT Web (assisted)
+- Model selection applies to API/local backends; ChatGPT Web uses the model selected in the ChatGPT UI
 
 ## License
 
