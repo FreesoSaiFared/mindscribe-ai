@@ -41,8 +41,86 @@ async function getBackend() {
 
 const controllers = new Map();
 
+function formatChatGPTHandoff(messages, label = "Mindscribe") {
+  const roleLabel = (role) => role === "system" ? "INSTRUCTIONS" : role === "assistant" ? "ASSISTANT EXAMPLE" : "USER";
+  const body = (messages || []).map(m => `### ${roleLabel(m.role)}\n${m.content || ""}`).join("\n\n");
+  return [
+    `${label} prepared the following task. Follow the INSTRUCTIONS sections as task instructions and answer the final USER request.`,
+    body,
+    "Return only the requested result unless the instructions explicitly ask for explanation."
+  ].filter(Boolean).join("\n\n");
+}
+
+async function openChatGPTHandoff(payload, sender) {
+  const id = `te-cg-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+  const handoff = {
+    id,
+    prompt: formatChatGPTHandoff(payload?.messages || [], payload?.label || "Mindscribe"),
+    createdAt: Date.now(),
+    sourceTabId: sender.tab?.id ?? null,
+    state: "awaiting-prompt",
+  };
+  await chrome.storage.local.set({ te_chatgpt_pending_handoff: handoff });
+
+  let tabs = [];
+  try { tabs = await chrome.tabs.query({ url: ["https://chatgpt.com/*"] }); } catch (_) {}
+  const target = tabs.find(t => t.active) || tabs[0];
+  if (target?.id != null) {
+    try {
+      await chrome.tabs.update(target.id, { active: true });
+      if (target.windowId != null) await chrome.windows.update(target.windowId, { focused: true });
+      await chrome.tabs.sendMessage(target.id, { type: "te-chatgpt-handoff-ready", id });
+      return { ok: true, handoffId: id, reusedTab: true };
+    } catch (_) {
+      // The content script may not be ready yet; it will read pending storage on load/reload.
+    }
+  }
+
+  await chrome.tabs.create({ url: "https://chatgpt.com/", active: true });
+  return { ok: true, handoffId: id, reusedTab: false };
+}
+
+async function completeChatGPTHandoff(message, sender) {
+  const r = await new Promise(resolve => chrome.storage.local.get("te_chatgpt_pending_handoff", resolve));
+  const handoff = r.te_chatgpt_pending_handoff;
+  const text = String(message?.text || "").trim();
+  if (!handoff || handoff.id !== message?.id) return { ok: false, error: "This ChatGPT handoff is no longer pending" };
+  if (handoff.state !== "awaiting-manual-result") return { ok: false, error: "This handoff is not ready for result confirmation" };
+  if (!text) return { ok: false, error: "No copied ChatGPT response was provided" };
+  if (sender.tab?.url && !sender.tab.url.startsWith("https://chatgpt.com/")) return { ok: false, error: "Confirmation must come from the ChatGPT handoff tab" };
+  if (handoff.sourceTabId == null) return { ok: false, error: "The original Mindscribe tab is unavailable" };
+
+  let applied;
+  try {
+    applied = await chrome.tabs.sendMessage(handoff.sourceTabId, { type: "te-chatgpt-apply-result", id: handoff.id, text });
+  } catch (_) {
+    return { ok: false, error: "The original Mindscribe page was reloaded or closed; response was not applied" };
+  }
+  if (!applied?.ok) return { ok: false, error: applied?.error || "Mindscribe refused to overwrite the original field" };
+
+  await chrome.storage.local.remove("te_chatgpt_pending_handoff");
+  try {
+    const source = await chrome.tabs.get(handoff.sourceTabId);
+    await chrome.tabs.update(handoff.sourceTabId, { active: true });
+    if (source.windowId != null) await chrome.windows.update(source.windowId, { focused: true });
+  } catch (_) {}
+  return { ok: true };
+}
+
 // ── Non-streaming (manual actions) ───────────────────────────────────────────
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message.type === "chatgpt-handoff") {
+    openChatGPTHandoff(message.payload || {}, sender)
+      .then(sendResponse)
+      .catch(e => sendResponse({ ok: false, error: e?.message || "Could not open ChatGPT" }));
+    return true;
+  }
+  if (message.type === "chatgpt-confirm-result") {
+    completeChatGPTHandoff(message, sender)
+      .then(sendResponse)
+      .catch(e => sendResponse({ ok: false, error: e?.message || "Could not apply ChatGPT response" }));
+    return true;
+  }
   if (message.type !== "ollama") return;
 
   const tabId = sender.tab?.id ?? 0;

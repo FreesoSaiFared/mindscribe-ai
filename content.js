@@ -464,6 +464,17 @@
     const s = getSrBtn();
     const orig = s.textContent;
     s.textContent = "⏳"; s.style.pointerEvents = "none";
+    const lines = chatMsgs.slice(-6).map(m => `${m.role === "me" ? "You" : "Them"}: ${m.content}`).join("\n");
+    if (CFG.modelBackend === "chatgpt-web") {
+      try {
+        await notifyChatGPTHandoff([
+          { role: "system", content: "Detect the language Them is using. Write You's reply in that SAME language. Output ONLY the reply text." },
+          { role: "user", content: `Conversation:\n${lines}\n\nWrite You's reply in the same language as Them:` },
+        ], "Mindscribe Translate & Reply", { targetEl: el, followUp: true });
+      } catch (_) { showToast("Could not open ChatGPT"); }
+      s.textContent = orig; s.style.pointerEvents = "";
+      return;
+    }
     const result = await new Promise((resolve, reject) => {
       let port;
       try { port = runtimeConnect("te-stream"); }
@@ -478,7 +489,6 @@
         if (msg.done)  { clearTimeout(timer); done(clean(raw)); }
       });
       port.onDisconnect.addListener(() => { clearTimeout(timer); if (!settled) fail(new Error("Disconnected")); });
-      const lines = chatMsgs.slice(-6).map(m => `${m.role === "me" ? "You" : "Them"}: ${m.content}`).join("\n");
       port.postMessage({
         model: CFG.modelSelect || MODEL,
         messages: [
@@ -771,6 +781,55 @@
     if (!chrome?.runtime?.sendMessage) { cb({ ok: false, error: "Refresh page to reconnect" }); return; }
     chrome.runtime.sendMessage(msg, cb);
   }
+
+  const chatGPTPendingTargets = new Map();
+
+  function handoffToChatGPT(messages, label) {
+    return new Promise((resolve, reject) => {
+      runtimeSendMessage({ type: "chatgpt-handoff", payload: { messages, label } }, (resp) => {
+        if (chrome.runtime?.lastError) return reject(new Error("Refresh page and retry"));
+        if (!resp?.ok) return reject(new Error(resp?.error || "Could not open ChatGPT"));
+        resolve(resp);
+      });
+    });
+  }
+
+  async function notifyChatGPTHandoff(messages, label = "Mindscribe", options = {}) {
+    const resp = await handoffToChatGPT(messages, label);
+    if (options.targetEl && resp?.handoffId) {
+      chatGPTPendingTargets.set(resp.handoffId, {
+        el: options.targetEl,
+        originalText: getText(options.targetEl),
+        followUp: Boolean(options.followUp),
+      });
+    }
+    showToast("Prompt inserted in ChatGPT - review, send, copy the answer, then confirm import");
+    return resp;
+  }
+
+  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    if (message?.type !== "te-chatgpt-apply-result") return;
+    const pending = chatGPTPendingTargets.get(message.id);
+    const text = String(message.text || "").trim();
+    if (!pending?.el || !document.documentElement.contains(pending.el)) {
+      sendResponse({ ok: false, error: "The original Mindscribe field is no longer available" });
+      return;
+    }
+    if (!text) { sendResponse({ ok: false, error: "The confirmed ChatGPT response is empty" }); return; }
+    const current = getText(pending.el);
+    if (current !== pending.originalText) {
+      sendResponse({ ok: false, error: "The source field changed after the ChatGPT handoff; refusing to overwrite it" });
+      return;
+    }
+    undoStack.push({ el: pending.el, text: current });
+    if (undoStack.length > 5) undoStack.shift();
+    setText(pending.el, text);
+    if (pending.followUp) scheduleFollowUp(pending.el);
+    pending.el.focus?.();
+    chatGPTPendingTargets.delete(message.id);
+    showToast("Confirmed ChatGPT response applied");
+    sendResponse({ ok: true });
+  });
 
   // Translate raw error strings (including rate_limited:N) into user-friendly messages
   let _rateLimitUntil = 0;
@@ -1554,6 +1613,23 @@
     console.log("[TE SR] userContent:", userContent.slice(0, 500));
     console.log("[TE SR] maxTokens:", maxTokens);
 
+    if (CFG.modelBackend === "chatgpt-web") {
+      try {
+        s.textContent = "↗";
+        await notifyChatGPTHandoff([
+          { role: "system", content: system },
+          { role: "user", content: userContent },
+        ], "Mindscribe Smart Reply", { targetEl: el, followUp: true });
+        trackUsage("chatgpt-handoff-smartreply");
+      } catch (_) {
+        showToast("Could not open ChatGPT");
+      } finally {
+        s.textContent = origIcon;
+        s.style.pointerEvents = "";
+      }
+      return;
+    }
+
     if (draftText) {
       undoStack.push({ el, text: draftText });
       if (undoStack.length > 5) undoStack.shift();
@@ -1636,6 +1712,16 @@
     btn.innerHTML = '<span class="te-btn-icon">⏳</span><span>Working…</span>';
 
     try {
+      if (CFG.modelBackend === "chatgpt-web") {
+        await notifyChatGPTHandoff([
+          { role: "system", content: getSystemMsg(type, text) },
+          ...SHOTS[type],
+          { role: "user", content: `<input>${text}</input>` },
+        ], `Mindscribe ${ACTION_LABELS[type] || type}`, { targetEl: el });
+        resetToolbarBtns();
+        trackUsage(`chatgpt-handoff-${type}`);
+        return;
+      }
       const result = await callOllama(text, type);
       undoStack.push({ el, text });
       if (undoStack.length > 5) undoStack.shift();
@@ -1686,7 +1772,7 @@
 
     // Auto-suggest: only when site is enabled, text has a detectable error, and meets minimum length
     const _score = typoScore(text);
-    if (CFG.autoSuggest && !siteDisabled && _score > 0 && text.length >= CFG.minLength && text !== lastSuggestInput && !shouldSkip(text)) {
+    if (CFG.autoSuggest && CFG.modelBackend !== "chatgpt-web" && !siteDisabled && _score > 0 && text.length >= CFG.minLength && text !== lastSuggestInput && !shouldSkip(text)) {
       suggestTimer = setTimeout(() => {
         if (focused !== el) return;
         if (CFG.modelBackend !== "ollama" && isRateLimited()) { showSuggestLoading(el, "suggest"); showSuggestResult(rateLimitMsg()); setTimeout(hideSuggest, 2500); return; }

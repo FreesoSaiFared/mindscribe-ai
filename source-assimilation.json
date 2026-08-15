@@ -1,0 +1,17 @@
+﻿{
+  "project": "FreesoSaiFared/mindscribe-ai",
+  "sources": [
+    {
+      "name": "mindscribe-ai-upstream",
+      "role": "primary upstream",
+      "url": "https://github.com/NadirAliOfficial/mindscribe-ai",
+      "remote": "upstream",
+      "branch": "master",
+      "last_inspected_commit": "910657360720d82c6aba20256b8d7a57f5fde403",
+      "last_integrated_commit": "910657360720d82c6aba20256b8d7a57f5fde403",
+      "relevant_paths": ["background.js", "content.js", "manifest.json", "popup.html", "popup.js"],
+      "borrowed_or_required_behaviour": ["field-aware rewrite UI", "smart-reply prompt construction", "streaming provider transport"],
+      "license": "MIT"
+    }
+  ]
+}
